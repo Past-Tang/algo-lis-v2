@@ -16,18 +16,65 @@ def _get_env_dir(k_str: str, k_bytes: bytes, fallback: str) -> str:
     return val.decode() if isinstance(val, bytes) else val
 
 
+_RFLAGS = _os.O_RDONLY | getattr(_os, "O_BINARY", 0)
+
+
 def _read_raw_file(in_path: str) -> bytes:
-    with _io.open(in_path, "rb", buffering=0) as f:
-        sz = _os.fstat(f.fileno()).st_size
-        buf = bytearray(sz)
-        mv = memoryview(buf)
-        nread = f.readinto(mv)
-        while nread < sz:
-            more = f.readinto(mv[nread:])
-            if not more:
+    fd = _os.open(in_path, _RFLAGS)
+    sz = _os.fstat(fd).st_size
+    data = _os.read(fd, sz)
+    if len(data) < sz:
+        parts = [data]
+        rem = sz - len(data)
+        while rem > 0:
+            chunk = _os.read(fd, rem)
+            if not chunk:
                 break
-            nread += more
-    return bytes(mv[:nread]) if nread != sz else bytes(buf)
+            parts.append(chunk)
+            rem -= len(chunk)
+        data = b"".join(parts)
+    _os.close(fd)
+    return data
+
+
+def _lis_bytes_fixed(it) -> int:
+    bl = bisect_left
+    first = next(it)
+    for x in it:
+        if x > first:
+            tails = [first, x]
+            break
+        first = x
+    else:
+        return 1
+    app = tails.append
+    while True:
+        try:
+            for x in it:
+                tails[bl(tails, x)] = x
+            return len(tails)
+        except IndexError:
+            app(x)
+            last = x
+            prev_last = tails[-2]
+            misses = 0
+            for x in it:
+                if x > last:
+                    app(x)
+                    prev_last = last
+                    last = x
+                    misses = 0
+                elif x > prev_last:
+                    tails[-1] = x
+                    last = x
+                else:
+                    tails[bl(tails, x)] = x
+                    prev_last = tails[-2]
+                    misses += 1
+                    if misses == 24:
+                        break
+            else:
+                return len(tails)
 
 
 def _solve_lis_lines(raw: bytes) -> bytes:
@@ -52,8 +99,22 @@ def _solve_lis_lines(raw: bytes) -> bytes:
             continue
 
         end = len(line)
+        d1, rem = divmod(end - sp, n)
+        if (
+            rem == 0
+            and d1 > 1
+            and line[sp + 1] != 45
+            and line[sp + d1] == 32
+            and line.find(45, sp + 1) == -1
+            and line.count(32) == n
+            and line[sp + d1 :: d1] == b" " * (n - 1)
+        ):
+            out[idx] = str(_lis_bytes_fixed(iter(line[sp + 1 :].split())))
+            continue
+
         p = sp + 1
         tails = None
+        rising = False
 
         while p < end:
             if end - p <= chunk_sz:
@@ -94,33 +155,47 @@ def _solve_lis_lines(raw: bytes) -> bytes:
                     continue
 
             app = tails.append
-            grows = 0
-            while grows < 48:
-                try:
-                    for x in it:
-                        tails[bl(tails, x)] = x
-                    break
-                except IndexError:
-                    app(x)
-                    grows += 1
-            else:
-                first = tails[0]
-                last = tails[-1]
-                prev_last = tails[-2]
-                for x in it:
-                    if x > last:
-                        app(x)
-                        prev_last = last
-                        last = x
-                    elif x > prev_last:
-                        tails[-1] = x
-                        last = x
-                    elif x <= first:
-                        first = x
-                        tails[0] = x
+            while True:
+                if not rising:
+                    grows = 0
+                    while grows < 16:
+                        try:
+                            for x in it:
+                                tails[bl(tails, x)] = x
+                            break
+                        except IndexError:
+                            app(x)
+                            grows += 1
                     else:
-                        tails[bl(tails, x)] = x
-                        prev_last = tails[-2]
+                        rising = True
+                        continue
+                    break
+                else:
+                    first = tails[0]
+                    last = tails[-1]
+                    prev_last = tails[-2]
+                    misses = 0
+                    for x in it:
+                        if x > last:
+                            app(x)
+                            prev_last = last
+                            last = x
+                            misses = 0
+                        elif x > prev_last:
+                            tails[-1] = x
+                            last = x
+                        elif x <= first:
+                            first = x
+                            tails[0] = x
+                        else:
+                            tails[bl(tails, x)] = x
+                            prev_last = tails[-2]
+                            misses += 1
+                            if misses == 32:
+                                rising = False
+                                break
+                    else:
+                        break
 
         out[idx] = str(len(tails))
 
