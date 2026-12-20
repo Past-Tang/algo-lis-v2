@@ -1,5 +1,4 @@
 import gc
-import _io
 from _bisect import bisect_left
 
 try:
@@ -56,77 +55,81 @@ def _lis_bytes_fixed(it) -> int:
         except IndexError:
             app(x)
             last = x
-            prev_last = tails[-2]
+            end = len(tails) - 1
             misses = 0
             for x in it:
                 if x > last:
                     app(x)
-                    prev_last = last
                     last = x
+                    end += 1
                     misses = 0
-                elif x > prev_last:
-                    tails[-1] = x
-                    last = x
                 else:
-                    tails[bl(tails, x)] = x
-                    prev_last = tails[-2]
+                    i = bl(tails, x)
+                    tails[i] = x
+                    if i == end:
+                        last = x
                     misses += 1
-                    if misses == 24:
+                    if misses == 20:
                         break
             else:
-                return len(tails)
+                return end + 1
 
 
 def _solve_lis_lines(raw: bytes) -> bytes:
     bl = bisect_left
-    lines = raw.splitlines()
-    if not lines:
+    raw_len = len(raw)
+    if raw_len == 0:
         return b""
-    k = int(lines[0])
+    nl = raw.find(10)
+    if nl == -1:
+        return b""
+    k = int(raw[:nl])
     out = [None] * k
     chunk_sz = 32768
+    pos = nl + 1
 
     for idx in range(k):
-        line = lines[idx + 1]
-        sp = line.find(32)
-        n = int(line[:sp])
+        le = raw.find(10, pos)
+        if le == -1:
+            le = raw_len
+        sp = raw.find(32, pos, le)
+        n = int(raw[pos:sp])
+        pos = le + 1
         if n <= 2:
             if n <= 1:
                 out[idx] = "1" if n == 1 else "0"
             else:
-                sp2 = line.find(32, sp + 1)
-                out[idx] = "2" if int(line[sp + 1 : sp2]) < int(line[sp2 + 1 :]) else "1"
+                sp2 = raw.find(32, sp + 1, le)
+                out[idx] = "2" if int(raw[sp + 1 : sp2]) < int(raw[sp2 + 1 : le]) else "1"
             continue
 
-        end = len(line)
-        d1, rem = divmod(end - sp, n)
-        if (
-            rem == 0
-            and d1 > 1
-            and line[sp + 1] != 45
-            and line[sp + d1] == 32
-            and line.find(45, sp + 1) == -1
-            and line.count(32) == n
-            and line[sp + d1 :: d1] == b" " * (n - 1)
-        ):
-            out[idx] = str(_lis_bytes_fixed(iter(line[sp + 1 :].split())))
-            continue
+        d1, rem = divmod(le - sp, n)
+        if rem == 0 and d1 > 1 and raw[sp + d1] == 32 and raw.count(32, sp, le) == n:
+            b0 = raw[sp + 1]
+            if b0 != 45 and raw.find(45, sp + 1, le) == -1:
+                if raw[sp + d1 : le : d1] == b" " * (n - 1):
+                    out[idx] = str(_lis_bytes_fixed(iter(raw[sp + 1 : le].split())))
+                    continue
+            elif b0 == 45 and raw.count(45, sp + 1, le) == n:
+                if raw[sp + d1 : le : d1] == b" " * (n - 1):
+                    out[idx] = str(_lis_bytes_fixed(reversed(raw[sp + 1 : le].split())))
+                    continue
 
         p = sp + 1
         tails = None
         rising = False
 
-        while p < end:
-            if end - p <= chunk_sz:
-                q = end
+        while p < le:
+            if le - p <= chunk_sz:
+                q = le
             else:
-                q = line.rfind(32, p, p + chunk_sz)
+                q = raw.rfind(32, p, p + chunk_sz)
                 if q <= p:
-                    q = line.find(32, p + chunk_sz)
+                    q = raw.find(32, p + chunk_sz, le)
                     if q == -1:
-                        q = end
+                        q = le
 
-            it = map(int, line[p:q].split())
+            it = map(int, raw[p:q].split())
             p = q + 1
 
             if tails is None:
@@ -158,7 +161,7 @@ def _solve_lis_lines(raw: bytes) -> bytes:
             while True:
                 if not rising:
                     grows = 0
-                    while grows < 16:
+                    while grows < 6:
                         try:
                             for x in it:
                                 tails[bl(tails, x)] = x
@@ -171,27 +174,22 @@ def _solve_lis_lines(raw: bytes) -> bytes:
                         continue
                     break
                 else:
-                    first = tails[0]
                     last = tails[-1]
-                    prev_last = tails[-2]
+                    end = len(tails) - 1
                     misses = 0
                     for x in it:
                         if x > last:
                             app(x)
-                            prev_last = last
                             last = x
+                            end += 1
                             misses = 0
-                        elif x > prev_last:
-                            tails[-1] = x
-                            last = x
-                        elif x <= first:
-                            first = x
-                            tails[0] = x
                         else:
-                            tails[bl(tails, x)] = x
-                            prev_last = tails[-2]
+                            i = bl(tails, x)
+                            tails[i] = x
+                            if i == end:
+                                last = x
                             misses += 1
-                            if misses == 32:
+                            if misses == 20:
                                 rising = False
                                 break
                     else:
